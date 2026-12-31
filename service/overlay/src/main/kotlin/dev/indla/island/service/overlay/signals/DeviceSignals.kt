@@ -38,7 +38,7 @@ internal class PowerSignal(context: Context, emit: Emit) : BroadcastSignal(conte
             return
         }
         if (initial) return
-        val level = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100)
+        val level = battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: return
         when (intent.action) {
             Intent.ACTION_POWER_CONNECTED -> emit(LiveContent.System(SystemEvent.CHARGING, level, "$level%"))
             Intent.ACTION_POWER_DISCONNECTED -> emit(LiveContent.System(SystemEvent.UNPLUGGED, level, "$level%"))
@@ -160,6 +160,7 @@ internal class TorchSignal(context: Context, private val emit: Emit) : SignalSou
 
     override fun stop() {
         runCatching { camera?.unregisterTorchCallback(callback) }
+        torches.clear()
     }
 }
 
@@ -199,7 +200,7 @@ internal class ToggleSettingSignal(
         val now = read() ?: return
         val before = state
         state = now
-        if (before == now) return
+        if (before == null || before == now) return
         emit(LiveContent.System(if (now) onEvent else offEvent, null, onOff(now)))
     }
 
@@ -252,7 +253,7 @@ internal class ToggleSettingSignal(
          * It agrees with [BluetoothSignal], so the two make one glance.
          */
         fun bluetooth(context: Context, emit: Emit) =
-            ToggleSettingSignal(context, emit, "bluetooth_on", Table.GLOBAL, SystemEvent.BLUETOOTH_ON, SystemEvent.BLUETOOTH_OFF)
+            ToggleSettingSignal(context, emit, "bluetooth_on", Table.GLOBAL, SystemEvent.BLUETOOTH_ON, SystemEvent.BLUETOOTH_OFF) { it == 1 }
     }
 }
 

@@ -151,6 +151,8 @@ internal class HeadphoneSignal(private val context: Context, private val emit: E
         started = false
         audio.unregisterAudioDeviceCallback(devices)
         batteryReports.stop()
+        known.clear()
+        recent.clear()
     }
 
     private fun connected(device: AudioDeviceInfo): LiveContent.System {

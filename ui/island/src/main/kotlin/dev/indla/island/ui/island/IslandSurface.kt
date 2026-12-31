@@ -157,6 +157,9 @@ fun IslandSurface(
             contentAlpha.animateTo(1f, tween(FADE_IN_MS, easing = LinearOutSlowInEasing))
         } else {
             shown = latest
+            contentShift.snapTo(0f)
+            contentLift.snapTo(0f)
+            contentScale.snapTo(1f)
             if (contentAlpha.value < 1f) contentAlpha.animateTo(1f, tween(FADE_IN_MS))
         }
     }
@@ -172,8 +175,14 @@ fun IslandSurface(
     LaunchedEffect(state.current?.key, state.mode) {
         val k = state.current?.key
         if (k != null && k != poppedKey && state.mode != IslandMode.EXPANDED && state.currentIndex == 0) {
-            pulse.animateTo(1.07f, tween(110))
-            pulse.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium))
+            try {
+                pulse.animateTo(1.07f, tween(110))
+                pulse.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium))
+            } finally {
+                if (pulse.value != 1f) pulse.snapTo(1f)
+            }
+        } else if (pulse.value != 1f) {
+            pulse.snapTo(1f)
         }
         poppedKey = k
     }
@@ -260,8 +269,9 @@ fun IslandSurface(
         }
 
         if (bubbleScale > 0.01f) {
-            state.secondary?.let { Bubble(it, layout.bubble(), bubbleScale, accent, hitRegistry, HitRegistry.BUBBLE) }
-            state.tertiary?.let { Bubble(it, layout.bubbleLeft(), bubbleScale, accent, hitRegistry, HitRegistry.BUBBLE_LEFT) }
+            val bubbleRegistry = if (state.mode == IslandMode.SPLIT) hitRegistry else null
+            state.secondary?.let { Bubble(it, layout.bubble(), bubbleScale, accent, bubbleRegistry, HitRegistry.BUBBLE) }
+            state.tertiary?.let { Bubble(it, layout.bubbleLeft(), bubbleScale, accent, bubbleRegistry, HitRegistry.BUBBLE_LEFT) }
         }
 
         val shownRect = layout.rectFor(shown)

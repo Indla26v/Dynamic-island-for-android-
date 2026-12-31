@@ -95,7 +95,7 @@ fun IslandHitLayer(
                     val bar = registry[HitRegistry.MEDIA_SEEK]
                     // The music bar takes the touch at once: no long-press wait, no slop, and a
                     // target taller than the thin track so a thumb lands on it.
-                    if (bar != null && !latestState.positionEditing &&
+                    if (bar != null && bar.width > 0f && !latestState.positionEditing &&
                         Rect(bar.left - seekSlopX, bar.top - seekSlopY, bar.right + seekSlopX, bar.bottom + seekSlopY)
                             .contains(start + originPx)
                     ) {
@@ -221,7 +221,7 @@ private fun ReplyField(
                 cursorBrush = SolidColor(accent),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { if (text.isNotBlank()) onSend(text) }),
-                modifier = Modifier.focusRequester(focus),
+                modifier = Modifier.fillMaxSize().focusRequester(focus),
             )
         }
         IconButton(

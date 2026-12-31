@@ -148,7 +148,9 @@ fun formatDuration(ms: Long): String {
 
 /** Where the track is right now, from the position the session reported and how long ago. */
 fun LiveContent.Media.positionNow(): Long {
-    if (!playing) return positionMs
+    if (!playing || positionAtElapsedMs <= 0L) {
+        return if (durationMs > 0) positionMs.coerceIn(0, durationMs) else positionMs.coerceAtLeast(0)
+    }
     val advanced = positionMs + ((SystemClock.elapsedRealtime() - positionAtElapsedMs) * speed).toLong()
     return if (durationMs > 0) advanced.coerceIn(0, durationMs) else advanced.coerceAtLeast(0)
 }

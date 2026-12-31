@@ -45,7 +45,14 @@ class ContactPhotos @Inject constructor(
             cache[lookup] = ""
             return null
         }
-        icons.put(key, if (bitmap.width > PX) bitmap.scale(PX, PX) else bitmap)
+        val maxSide = maxOf(bitmap.width, bitmap.height)
+        val scaled = if (maxSide > PX && bitmap.width > 0 && bitmap.height > 0) {
+            val scale = PX.toFloat() / maxSide
+            bitmap.scale((bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1))
+        } else {
+            bitmap
+        }
+        icons.put(key, scaled)
         cache[lookup] = key
         return key
     }

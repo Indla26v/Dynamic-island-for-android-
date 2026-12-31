@@ -44,10 +44,11 @@ class NotificationParser(
     fun parse(raw: RawNotification, rule: AppRule): ParseResult {
         if (isMedia(raw)) return ParseResult.Skip(SkipReason.MEDIA_SESSION)
 
+        val tracking = trackingKind(raw)
         val item = when {
             isCall(raw) -> callItem(raw)
             // Before timers: a ride or delivery often runs a clock ("arriving in") too.
-            trackingKind(raw) != null -> trackingItem(raw, trackingKind(raw)!!)
+            tracking != null -> trackingItem(raw, tracking)
             isTimer(raw) -> timerItem(raw)
             raw.category in SYSTEM_CATEGORIES -> return ParseResult.Skip(SkipReason.SYSTEM_CATEGORY)
             isNavigation(raw) -> navigationItem(raw)
@@ -152,22 +153,39 @@ class NotificationParser(
             }
         }
         val caller = raw.title?.trim()?.takeIf { it.isNotEmpty() } ?: raw.appLabel
+        val legacyActions = actions.map { a ->
+            val role = when {
+                ANSWER.containsMatchIn(a.title) -> ActionRole.ANSWER
+                DECLINE.containsMatchIn(a.title) -> ActionRole.DECLINE
+                HANG_UP.containsMatchIn(a.title) -> ActionRole.HANG_UP
+                else -> ActionRole.NORMAL
+            }
+            IslandAction(a.index, a.title.trim(), isReply = false, role = role)
+        }
         // CallStyle keeps answer/decline/hang-up as intents in extras; older dialers use actions.
+        // Gate strictly by call state so stale extras on an ongoing call never show Answer/Decline.
         val callActions = if (raw.callType != 0) {
-            buildList {
-                if (raw.callCanDecline) add(IslandAction(ActionRole.DECLINE_INDEX, "Decline", false, ActionRole.DECLINE))
-                if (raw.callCanAnswer) add(IslandAction(ActionRole.ANSWER_INDEX, "Answer", false, ActionRole.ANSWER))
-                if (raw.callCanHangUp) add(IslandAction(ActionRole.HANG_UP_INDEX, "Hang up", false, ActionRole.HANG_UP))
+            when (state) {
+                CallState.ONGOING -> buildList {
+                    if (raw.callCanHangUp) add(IslandAction(ActionRole.HANG_UP_INDEX, "Hang up", false, ActionRole.HANG_UP))
+                    else addAll(legacyActions.filter { it.role == ActionRole.HANG_UP }.take(1))
+                }
+                CallState.INCOMING, CallState.SCREENING -> buildList {
+                    if (raw.callCanDecline) add(IslandAction(ActionRole.DECLINE_INDEX, "Decline", false, ActionRole.DECLINE))
+                    if (raw.callCanAnswer) add(IslandAction(ActionRole.ANSWER_INDEX, "Answer", false, ActionRole.ANSWER))
+                    if (isEmpty()) addAll(legacyActions.filter { it.role == ActionRole.DECLINE || it.role == ActionRole.ANSWER }.take(MAX_ACTIONS))
+                }
             }
         } else {
-            actions.take(MAX_ACTIONS).map { a ->
-                val role = when {
-                    ANSWER.containsMatchIn(a.title) -> ActionRole.ANSWER
-                    DECLINE.containsMatchIn(a.title) -> ActionRole.DECLINE
-                    HANG_UP.containsMatchIn(a.title) -> ActionRole.HANG_UP
-                    else -> ActionRole.NORMAL
+            when (state) {
+                CallState.ONGOING -> {
+                    val hasHangUp = legacyActions.any { it.role == ActionRole.HANG_UP }
+                    legacyActions.filter {
+                        it.role != ActionRole.ANSWER && (!hasHangUp || it.role != ActionRole.DECLINE)
+                    }.take(MAX_ACTIONS)
                 }
-                IslandAction(a.index, a.title.trim(), isReply = false, role = role)
+                CallState.INCOMING, CallState.SCREENING ->
+                    legacyActions.filter { it.role != ActionRole.HANG_UP }.take(MAX_ACTIONS)
             }
         }
         return baseItem(raw).copy(

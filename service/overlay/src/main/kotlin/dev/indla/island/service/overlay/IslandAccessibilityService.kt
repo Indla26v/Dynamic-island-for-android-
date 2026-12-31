@@ -84,7 +84,7 @@ class IslandAccessibilityService : AccessibilityService() {
     @Inject lateinit var icons: IconStore
 
     private val scope = MainScope()
-    private val owner = OverlayLifecycleOwner()
+    private var owner: OverlayLifecycleOwner? = null
     private val registry = HitRegistry()
     private lateinit var windowManager: WindowManager
     private lateinit var keyguard: KeyguardManager
@@ -130,14 +130,15 @@ class IslandAccessibilityService : AccessibilityService() {
             ?.enabledInputMethodList?.map { it.packageName }?.toSet().orEmpty()
         reduceTransparency.value = Transparency.reduced(this)
         metrics.value = ScreenMetrics.read(this, windowManager)
-        owner.start()
+        val lifecycleOwner = OverlayLifecycleOwner().also { it.start() }
+        owner = lifecycleOwner
         // A crash here makes Android mark the service as broken ("Not working") and stop binding
         // it until the app is reinstalled, so nothing at startup may throw.
         try {
             // Added first so it stays under the island's own windows.
             blur = runCatching { BlurWindow(this) { supported -> if (!supported) blurShown.value = false }.also { it.create() } }.getOrNull()
-            addRenderWindow()
-            addHitWindow()
+            addRenderWindow(lifecycleOwner)
+            addHitWindow(lifecycleOwner)
         } catch (e: RuntimeException) {
             Log.e(TAG, "couldn't add the island windows", e)
             tearDown()
@@ -153,6 +154,7 @@ class IslandAccessibilityService : AccessibilityService() {
         }
         systemEvents = SystemEventMonitor(this) { engine.onSystemEvent(it) }.also { it.start() }
         updateEnvironment { it.copy(landscape = metrics.value?.landscape == true, locked = keyguard.isKeyguardLocked) }
+        scheduleReadWindows()
 
         scope.launch {
             combine(engine.state, snapshotFlow { metrics.value to dragOffset.value }) { s, _ -> s }
@@ -289,7 +291,7 @@ class IslandAccessibilityService : AccessibilityService() {
 
     // ---- Windows -------------------------------------------------------------------------------
 
-    private fun addRenderWindow() {
+    private fun addRenderWindow(lifecycleOwner: OverlayLifecycleOwner) {
         val view = ComposeView(this).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
             setContent {
@@ -307,7 +309,7 @@ class IslandAccessibilityService : AccessibilityService() {
                 }
             }
         }
-        owner.attach(view)
+        lifecycleOwner.attach(view)
         watchFullscreen(view)
         renderParams.apply {
             width = LayoutParams.MATCH_PARENT
@@ -317,7 +319,7 @@ class IslandAccessibilityService : AccessibilityService() {
         updateRenderWindowSize(add = true)
     }
 
-    private fun addHitWindow() {
+    private fun addHitWindow(lifecycleOwner: OverlayLifecycleOwner) {
         val host = HitHostView(this, onOutside = { engine.onOutsideTouch() }, onBack = { engine.onReplyCancelled() })
         val compose = ComposeView(this).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
@@ -327,7 +329,7 @@ class IslandAccessibilityService : AccessibilityService() {
             }
         }
         host.addView(compose, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        owner.attach(host)
+        lifecycleOwner.attach(host)
         hitParams.apply {
             width = 1
             height = 1
@@ -342,12 +344,13 @@ class IslandAccessibilityService : AccessibilityService() {
         val view = renderView ?: return
         val m = metrics.value ?: return
         val layout = layoutFor(IslandAppearance()) ?: return
-        // Tall enough for the biggest card, plus room for a downward position offset.
+        // Tall enough for the biggest card (including readMore) plus the max downward position offset.
         val tallest = maxOf(
-            layout.notificationBody(3) + IslandLayout.GAP + IslandLayout.BUTTON_ROW,
+            maxOf(IslandLayout.AVATAR, IslandLayout.TEXT_ROW * (1 + IslandLayout.MAX_READ_ROWS)) + IslandLayout.GAP + IslandLayout.BUTTON_ROW,
             IslandLayout.MEDIA_ART + IslandLayout.GAP + IslandLayout.SCRUBBER + IslandLayout.MEDIA_CONTROLS,
         )
-        val maxHeightDp = layout.top + layout.bandHeight + tallest + IslandLayout.PADDING_BOTTOM + 96f
+        val maxHeightDp = (layout.top + layout.bandHeight + tallest + IslandLayout.PADDING_BOTTOM + MAX_OFFSET_Y_DP)
+            .coerceAtMost(m.heightDp)
         renderParams.height = (maxHeightDp * m.density).roundToInt()
         if (add) windowManager.addView(view, renderParams) else runCatching { windowManager.updateViewLayout(view, renderParams) }
     }
@@ -364,7 +367,22 @@ class IslandAccessibilityService : AccessibilityService() {
         if (state.mode == IslandMode.EXPANDED && lastMode != IslandMode.EXPANDED && state.visible) {
             host.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
         }
-        val content = listOf(state.mode, state.current?.key, state.replyOpen, state.quickActionsOpen, state.visible)
+        val content = listOf(
+            state.mode,
+            state.current?.key,
+            state.replyOpen,
+            state.quickActionsOpen,
+            state.visible,
+            state.readMore,
+            state.appearance.glassCard,
+            state.appearance.sizeScale,
+            state.appearance.offsetXDp,
+            state.appearance.offsetYDp,
+            state.appearance.preset,
+            state.current?.lines?.size,
+            state.current?.actions?.size,
+            state.current?.live?.stableKey,
+        )
         if (content != lastContent) {
             lastContent = content
             booster.boost()
@@ -494,7 +512,10 @@ class IslandAccessibilityService : AccessibilityService() {
         },
         onDragEnd = {
             dragOffset.value?.let { offset ->
-                scope.launch { settings.updateAppearance { it.copy(offsetXDp = offset.x, offsetYDp = offset.y) } }
+                scope.launch {
+                    settings.updateAppearance { it.copy(offsetXDp = offset.x, offsetYDp = offset.y) }
+                    if (dragOffset.value == offset) dragOffset.value = null
+                }
             }
         },
         onReplySend = { engine.onReplySent(it) },
@@ -513,6 +534,7 @@ class IslandAccessibilityService : AccessibilityService() {
     private fun seek(point: Offset) {
         val media = engine.state.value.current?.live as? LiveContent.Media ?: return
         val bar = registry[HitRegistry.MEDIA_SEEK] ?: return
+        if (bar.width <= 0f) return
         val fraction = ((point.x - bar.left) / bar.width).coerceIn(0f, 1f)
         engine.onMediaCommand(MediaCommand.SeekTo((media.durationMs * fraction).toLong()))
     }
@@ -600,19 +622,31 @@ class IslandAccessibilityService : AccessibilityService() {
     }
 
     private fun tearDown() {
-        if (renderView == null && hitHost == null) return
+        if (renderView == null && hitHost == null && owner == null) return
         engine.setOverlayConnected(false)
         blurJob?.cancel()
+        blurJob = null
+        windowsJob?.cancel()
+        windowsJob = null
         systemEvents?.stop()
         systemEvents = null
         blur?.destroy()
         blur = null
         runCatching { unregisterReceiver(screenReceiver) }
-        renderView?.let { runCatching { windowManager.removeViewImmediate(it) } }
+        renderView?.let {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                it.setOnApplyWindowInsetsListener(null)
+            } else {
+                @Suppress("DEPRECATION")
+                it.setOnSystemUiVisibilityChangeListener(null)
+            }
+            runCatching { windowManager.removeViewImmediate(it) }
+        }
         hitHost?.let { runCatching { windowManager.removeViewImmediate(it) } }
         renderView = null
         hitHost = null
-        owner.destroy()
+        owner?.destroy()
+        owner = null
     }
 
     /** Catches outside touches (collapse) and Back (close the reply box) for the hit window. */
@@ -647,6 +681,7 @@ class IslandAccessibilityService : AccessibilityService() {
         private const val BLUR_SETTLE_MS = 320L
         private const val WINDOWS_COALESCE_MS = 48L
         private const val BLUR_RADIUS_DP = 28f
+        private const val MAX_OFFSET_Y_DP = 160f
 
         /** `adb shell setprop log.tag.IslandOverlay DEBUG` turns on detection logging. */
         private val debugLog get() = Log.isLoggable(TAG, Log.DEBUG)

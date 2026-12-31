@@ -51,7 +51,7 @@ object Permissions {
     private fun snapshot(context: Context, dropped: Boolean) = PermissionStatus(
         notificationAccess = context.packageName in NotificationManagerCompat.getEnabledListenerPackages(context),
         accessibility = accessibilityEnabled(context),
-        batteryUnrestricted = context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName),
+        batteryUnrestricted = context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true,
         postNotifications = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED,
         restricted = restrictedSettings(context),
@@ -94,8 +94,8 @@ object Permissions {
     private fun accessibilityEnabled(context: Context): Boolean {
         val target = IslandAccessibilityService.component(context)
         val manager = context.getSystemService(AccessibilityManager::class.java)
-        val running = manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
-            .any { it.resolveInfo.serviceInfo.packageName == target.packageName && it.resolveInfo.serviceInfo.name == target.className }
+        val running = manager?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+            ?.any { it.resolveInfo.serviceInfo.packageName == target.packageName && it.resolveInfo.serviceInfo.name == target.className } == true
         if (running) return true
         val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
         return enabled.split(':').any { it.equals(target.flattenToString(), true) || it.equals(target.flattenToShortString(), true) }

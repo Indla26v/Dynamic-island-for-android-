@@ -47,15 +47,15 @@ class NotificationActionPerformer @Inject constructor(
 
     fun detach() {
         listener.clear()
-        posted.clear()
+        synchronized(posted) { posted.clear() }
     }
 
     fun remember(sbn: StatusBarNotification) {
-        posted[sbn.key] = sbn
+        synchronized(posted) { posted[sbn.key] = sbn }
     }
 
     fun forget(key: String) {
-        posted.remove(key)
+        synchronized(posted) { posted.remove(key) }
     }
 
     override fun openItem(key: String) {
@@ -65,7 +65,7 @@ class NotificationActionPerformer @Inject constructor(
             if (media.sessionActivity(pkg)?.let { send(it) } != true) launch(pkg)
             return
         }
-        val sbn = posted[key] ?: return
+        val sbn = synchronized(posted) { posted[key] } ?: return
         val sent = sbn.notification.contentIntent?.let { send(it) } == true
         if (!sent) launch(sbn.packageName)
         if (sbn.notification.flags and Notification.FLAG_AUTO_CANCEL != 0) dismissNotification(key)
@@ -76,7 +76,7 @@ class NotificationActionPerformer @Inject constructor(
             torchOff()
             return
         }
-        val sbn = posted[key] ?: return
+        val sbn = synchronized(posted) { posted[key] } ?: return
         if (actionIndex == ActionRole.CUSTOM_TOGGLE_INDEX || actionIndex == ActionRole.CUSTOM_STOP_INDEX) {
             val control = if (actionIndex == ActionRole.CUSTOM_TOGGLE_INDEX) CustomViewReader.Control.TOGGLE else CustomViewReader.Control.STOP
             if (!customViews.press(sbn.notification, control)) Log.w(TAG, "no $control button in ${sbn.packageName}'s view")
@@ -148,7 +148,7 @@ class NotificationActionPerformer @Inject constructor(
     }
 
     private fun action(key: String, index: Int): Notification.Action? =
-        posted[key]?.notification?.actions?.getOrNull(index)
+        synchronized(posted) { posted[key] }?.notification?.actions?.getOrNull(index)
 
     private fun send(intent: PendingIntent?, fillIn: Intent? = null): Boolean {
         intent ?: return false

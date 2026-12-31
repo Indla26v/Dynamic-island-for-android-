@@ -144,6 +144,7 @@ class IslandEngine(
             settings.collect {
                 this@IslandEngine.settings = it
                 if (!it.enabled) clearIsland()
+                pruneDisallowed()
                 reconcileParking()
                 publish()
             }
@@ -155,6 +156,9 @@ class IslandEngine(
                     // Until the user's rules are known, an app they turned off could pop.
                     rulesLoaded = true
                     while (pendingPosts.isNotEmpty()) onPosted(pendingPosts.removeFirst())
+                } else {
+                    pruneMuted()
+                    publish()
                 }
             }
         }
@@ -195,12 +199,16 @@ class IslandEngine(
             is ParseResult.Show -> result.item
             is ParseResult.Skip -> {
                 inShade.remove(raw.key)
+                dismissedLive.remove(raw.key)
+                parked.removeAll { it.item.key == raw.key }
                 removeKey(raw.key)
                 return
             }
         }
         if (!shows(parsed, explicit, raw.isSelfTest)) {
             inShade.remove(raw.key)
+            dismissedLive.remove(raw.key)
+            parked.removeAll { it.item.key == raw.key }
             removeKey(raw.key)
             return
         }
@@ -245,6 +253,7 @@ class IslandEngine(
         }
 
         // A notification that used to be live (a finished download) is a normal post now.
+        dismissedLive.remove(raw.key)
         parked.removeAll { it.item.key == raw.key }
         val holder = active.firstOrNull { e -> !e.missed && e.pages.any { it.key == raw.key } }
         // A chat update whose newest message is the user's own (an inline reply echoed back by
@@ -308,7 +317,17 @@ class IslandEngine(
     fun onSnapshot(raws: List<RawNotification>) {
         // The listener's whole view of the panel: the mirror starts over from it.
         inShade.clear()
+        bedtimeKey = null
+        linkKey = null
         for (raw in raws.sortedBy { it.postTime }) {
+            if (isBedtime(raw)) {
+                bedtimeKey = raw.key
+                continue
+            }
+            if (isLinkToWindows(raw)) {
+                linkKey = raw.key
+                continue
+            }
             val explicit = rules[raw.packageName]
             val item = (parser.parse(raw, explicit ?: AppRule(raw.packageName, show = true)) as? ParseResult.Show)?.item ?: continue
             seen[raw.key] = item.contentHash
@@ -379,6 +398,7 @@ class IslandEngine(
         // One media activity at a time: the newest session replaces any other.
         val stale: (Active) -> Boolean = { it.item.kind == ItemKind.MEDIA && it.item.key != key }
         parked.removeAll(stale)
+        val removedActive = active.any(stale)
         removeWhere(stale)
         if (snapshot == null || key == null) {
             publish()
@@ -408,7 +428,9 @@ class IslandEngine(
             priority = explicit?.priority ?: Priority.NORMAL,
             live = media,
         )
-        upsertLive(withAccent(item, explicit, snapshot.appAccentArgb), snapshot.isSelfTest, pop = true)
+        if (!upsertLive(withAccent(item, explicit, snapshot.appAccentArgb), snapshot.isSelfTest, pop = true) && removedActive) {
+            publish()
+        }
     }
 
     /** A phone state change (charging, ringer, modes, headphones, unlock): a brief glance. */
@@ -668,19 +690,23 @@ class IslandEngine(
     private fun withAccent(item: IslandItem, explicit: AppRule?, appAccent: Long?): IslandItem =
         item.copy(accentArgb = explicit?.accentArgb ?: appAccent?.takeIf { settings.appearance.autoColour })
 
-    private fun upsertLive(item: IslandItem, selfTest: Boolean, pop: Boolean) {
+    private fun upsertLive(item: IslandItem, selfTest: Boolean, pop: Boolean): Boolean {
         val now = clock()
         val hash = liveHash(item)
         dismissedLive[item.key]?.let { hidden ->
-            if (hidden == hash) return
+            if (hidden == hash) return false
             dismissedLive.remove(item.key)
         }
         val persistent = isPersistent(item)
 
         parked.firstOrNull { it.item.key == item.key }?.let { entry ->
-            entry.item = item
-            entry.expiresAt = if (persistent) FOREVER else now + LIVE_LINGER_MS
-            return
+            entry.item = holdPausedTime(entry.item, item)
+            entry.expiresAt = when {
+                persistent -> FOREVER
+                entry.persistent -> now + LIVE_LINGER_MS
+                else -> entry.expiresAt
+            }
+            return false
         }
 
         val index = active.indexOfFirst { it.item.key == item.key }
@@ -700,15 +726,37 @@ class IslandEngine(
             }
             reconcileParking()
             publish()
-            return
+            return true
         }
 
         // A paused session nobody saw start isn't news.
-        if (!persistent) return
+        if (!persistent) return false
         val entry = Active(item, FOREVER, selfTest)
         if (pop && isVisible()) insert(entry, autoExpand = false) else active.add(entry)
         reconcileParking()
         publish()
+        return true
+    }
+
+    /** Removes active/parked live items and system glances whose settings toggle was turned off. */
+    private fun pruneDisallowed() {
+        fun allowed(a: Active): Boolean = when (val live = a.item.live) {
+            is LiveContent.Media -> settings.live.media
+            is LiveContent.Call -> settings.live.calls
+            is LiveContent.Progress -> settings.live.progress
+            is LiveContent.Timer -> settings.live.timers
+            is LiveContent.System -> settings.live.allows(live.event)
+            null -> true
+        }
+        parked.removeAll { !allowed(it) }
+        removeWhere { !allowed(it) }
+    }
+
+    /** Removes active/parked items for apps that were muted in rules. */
+    private fun pruneMuted() {
+        fun isMuted(a: Active): Boolean = !a.selfTest && rules[a.item.packageName]?.muted == true
+        parked.removeAll(::isMuted)
+        removeWhere(::isMuted)
     }
 
     /**
@@ -750,8 +798,10 @@ class IslandEngine(
         dismissedLive[entry.item.key] = liveHash(entry.item)
     }
 
-    /** Park live activities of the app in front; bring back the rest. */
+    /** Park live activities of the app in front; bring back the rest (dropping expired ones). */
     private fun reconcileParking() {
+        val now = clock()
+        parked.removeAll { it.expiresAt <= now }
         val fg = env.foregroundPackage
         fun shouldPark(a: Active) = settings.whenToShow.hideInForegroundApp && fg != null &&
             a.item.isLive && a.item.kind != ItemKind.SYSTEM && !a.selfTest && a.item.packageName == fg
@@ -1023,7 +1073,8 @@ class IslandEngine(
             quickActionsOpen = false
         }
         currentIndex = currentIndex.coerceIn(0, (active.size - 1).coerceAtLeast(0))
-        if (expanded) active.getOrNull(currentIndex)?.let { it.viewed += it.item.key }
+        val visible = isVisible(overShade = current()?.kind == ItemKind.SYSTEM && (expanded || active.getOrNull(currentIndex)?.persistent == false))
+        if (expanded && visible) active.getOrNull(currentIndex)?.let { it.viewed += it.item.key }
         val mode = when {
             active.isEmpty() -> IslandMode.REST
             expanded -> IslandMode.EXPANDED
@@ -1033,7 +1084,7 @@ class IslandEngine(
         _state.value = IslandUiState(
             mode = mode,
             // A glance shows over the shade; a lasting one (the torch) only while it's opened up.
-            visible = isVisible(overShade = current()?.kind == ItemKind.SYSTEM && (expanded || active.getOrNull(currentIndex)?.persistent == false)),
+            visible = visible,
             items = active.map { lockRedacted(withStack(it)) },
             currentIndex = currentIndex,
             replyOpen = replyOpen,

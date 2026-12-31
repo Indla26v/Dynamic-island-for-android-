@@ -659,16 +659,17 @@ private fun Scrubber(fraction: Float, accent: Color, playing: Boolean, scrubbing
     }
     val swell by animateFloatAsState(if (scrubbing) 1f else 0f, spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium), label = "swell")
     val frozen = LocalFrozenTime.current != null
-    val loop = rememberInfiniteTransition(label = "scrubber")
-    val sheen by loop.animateFloat(
+    val animateLoop = playing && !scrubbing && !frozen
+    val loop = if (animateLoop) rememberInfiniteTransition(label = "scrubber") else null
+    val sheen = loop?.animateFloat(
         initialValue = -0.3f,
         targetValue = 1.3f,
         animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing)),
         label = "sheen",
     )
-    val glow by loop.animateFloat(
+    val glow = loop?.animateFloat(
         initialValue = 0.22f,
-        targetValue = if (playing) 0.5f else 0.22f,
+        targetValue = 0.5f,
         animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
         label = "glow",
     )
@@ -693,9 +694,9 @@ private fun Scrubber(fraction: Float, accent: Color, playing: Boolean, scrubbing
                 size = fill,
                 cornerRadius = corner,
             )
-            if (playing && !scrubbing && !frozen) {
+            if (sheen != null) {
                 // A highlight sweeping left to right inside the fill.
-                val c = size.width * sheen
+                val c = size.width * sheen.value
                 val w = 36.dp.toPx()
                 drawRoundRect(
                     Brush.horizontalGradient(
@@ -710,7 +711,8 @@ private fun Scrubber(fraction: Float, accent: Color, playing: Boolean, scrubbing
             }
         }
         val center = androidx.compose.ui.geometry.Offset(x, y)
-        drawCircle(accent.copy(alpha = if (frozen) 0.3f else glow * (1f - swell) + 0.3f * swell), radius = (9f + 7f * swell).dp.toPx(), center = center)
+        val halo = (glow?.value ?: 0.22f) * (1f - swell) + 0.3f * swell
+        drawCircle(accent.copy(alpha = if (frozen) 0.3f else halo), radius = (9f + 7f * swell).dp.toPx(), center = center)
         drawCircle(Color.White, radius = (5.5f + 2.5f * swell).dp.toPx(), center = center)
     }
 }

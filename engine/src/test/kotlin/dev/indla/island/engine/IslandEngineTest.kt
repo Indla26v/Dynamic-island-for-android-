@@ -757,4 +757,78 @@ class IslandEngineTest {
         advanceTimeBy(120_000); runCurrent()
         assertEquals(ItemKind.TIMER, h.state.current?.kind)
     }
+
+    @Test
+    fun switchingToUnseenPausedMedia_clearsPreviousPlayingTrack() = test { h ->
+        h.engine.onMedia(Fixtures.music(playing = true))
+        assertEquals(ItemKind.MEDIA, h.state.current?.kind)
+        val otherPaused = Fixtures.music(playing = false, track = "Other").copy(packageName = "com.google.android.apps.youtube.music")
+        h.engine.onMedia(otherPaused)
+        assertEquals(IslandMode.REST, h.state.mode)
+    }
+
+    @Test
+    fun disablingLiveSetting_prunesActiveAndPersistentGlances() = test { h ->
+        h.engine.onSystemEvent(LiveContent.System(SystemEvent.FLASHLIGHT_ON, null, "On"))
+        h.engine.onPosted(Fixtures.phoneCall())
+        assertEquals(2, h.state.items.size)
+        h.settings.value = h.settings.value.copy(live = h.settings.value.live.copy(flashlight = false, calls = false))
+        runCurrent()
+        assertEquals(IslandMode.REST, h.state.mode)
+    }
+
+    @Test
+    fun parkedPausedMedia_expiresInsteadOfReturning() = test { h ->
+        h.engine.onMedia(Fixtures.music(playing = true))
+        h.engine.updateEnvironment(Environment(foregroundPackage = "com.spotify.music"))
+        assertEquals(IslandMode.REST, h.state.mode)
+        h.engine.onMedia(Fixtures.music(playing = false))
+        advanceTimeBy(IslandEngine.LIVE_LINGER_MS + 100); runCurrent()
+        h.engine.updateEnvironment(Environment(foregroundPackage = "com.android.launcher"))
+        assertEquals(IslandMode.REST, h.state.mode)
+    }
+
+    @Test
+    fun mutingAppInRules_removesActiveAndParkedItems() = test { h ->
+        h.engine.onMedia(Fixtures.music(playing = true))
+        h.rules.value = mapOf("com.spotify.music" to AppRule("com.spotify.music", show = false, muted = true))
+        runCurrent()
+        assertEquals(IslandMode.REST, h.state.mode)
+    }
+
+    @Test
+    fun snapshot_tracksBedtimeAndLinkKeys_forOffGlances() = test { h ->
+        val bedtime = Fixtures.whatsAppDirect().copy(
+            key = "0|com.google.android.apps.wellbeing|1|null|10100",
+            packageName = "com.google.android.apps.wellbeing",
+            ongoing = true,
+            title = "Bedtime mode is on",
+            text = "Until 7:00 AM",
+            messages = emptyList(),
+        )
+        val link = Fixtures.whatsAppDirect().copy(
+            key = "0|com.microsoft.appmanager|1|null|10200",
+            packageName = "com.microsoft.appmanager",
+            ongoing = true,
+            title = "Connected to PC",
+            text = "Your PC is connected",
+            messages = emptyList(),
+        )
+        h.engine.onSnapshot(listOf(bedtime, link))
+        h.engine.onRemoved(bedtime.key)
+        assertEquals(SystemEvent.BEDTIME_OFF, (h.state.current?.live as LiveContent.System).event)
+        h.engine.onRemoved(link.key)
+        assertEquals(SystemEvent.LINK_OFF, (h.state.current?.live as LiveContent.System).event)
+    }
+
+    @Test
+    fun liveNotificationBecomingSkipped_clearsParkedEntry() = test { h ->
+        h.engine.onPosted(Fixtures.downloadProgress(30))
+        h.engine.updateEnvironment(Environment(foregroundPackage = "com.android.providers.downloads"))
+        assertEquals(IslandMode.REST, h.state.mode)
+        // Finished download becomes a plain ongoing notification -> Skip.
+        h.engine.onPosted(Fixtures.downloadProgress(100).copy(category = "service", progress = 0, progressMax = 0))
+        h.engine.updateEnvironment(Environment(foregroundPackage = "com.android.launcher"))
+        assertEquals(IslandMode.REST, h.state.mode)
+    }
 }

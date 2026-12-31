@@ -101,8 +101,10 @@ fun LookScreen(
         delay(SIZE_SHOW_MS)
         showingSize = false
     }
-    DisposableEffect(editing || showingSize) {
+    LaunchedEffect(editing || showingSize) {
         onPositionEditing(editing || showingSize)
+    }
+    DisposableEffect(Unit) {
         onDispose { onPositionEditing(false) }
     }
     val previewAppearance = liveSize?.let { a.copy(sizeScale = it) } ?: a
@@ -142,6 +144,10 @@ fun LookScreen(
                             onPreviewSize(v)
                         } else {
                             sizeTouches++
+                            if (liveSize == a.sizeScale) {
+                                liveSize = null
+                                onPreviewSize(null)
+                            }
                         }
                     },
                 )

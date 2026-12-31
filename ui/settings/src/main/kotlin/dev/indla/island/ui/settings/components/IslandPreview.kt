@@ -67,7 +67,8 @@ fun IslandPreview(
     focusCompact: Int = 0,
 ) {
     val context = LocalContext.current
-    val metrics = remember { ScreenMetrics.read(context, context.getSystemService(WindowManager::class.java)) }
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val metrics = remember(configuration) { ScreenMetrics.read(context, context.getSystemService(WindowManager::class.java)) }
     var step by rememberSaveable { mutableIntStateOf(2) }
     LaunchedEffect(focusCompact) {
         if (focusCompact > 0 && step.mod(4) != 1) step = step - step.mod(4) + 1

@@ -74,9 +74,11 @@ fun FixturesScreen(entries: List<FixtureEntry>, onClear: () -> Unit, onBack: () 
                     },
                 ) {
                     GlassPill("Copy", {
-                        context.getSystemService(ClipboardManager::class.java)
-                            .setPrimaryClip(ClipData.newPlainText("fixture", entry.json))
-                        Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                        val clipboard = context.getSystemService(ClipboardManager::class.java)
+                        if (clipboard != null) {
+                            clipboard.setPrimaryClip(ClipData.newPlainText("fixture", entry.json))
+                            Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                        }
                     })
                 }
             }

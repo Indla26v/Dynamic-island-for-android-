@@ -141,7 +141,7 @@ class TestLiveActivities @Inject constructor(
         positionAt = SystemClock.elapsedRealtime()
         session?.setPlaybackState(
             PlaybackState.Builder()
-                .setState(if (play) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, pos, 1f, positionAt)
+                .setState(if (play) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, pos, if (play) 1f else 0f, positionAt)
                 .setActions(
                     PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
                         PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO,

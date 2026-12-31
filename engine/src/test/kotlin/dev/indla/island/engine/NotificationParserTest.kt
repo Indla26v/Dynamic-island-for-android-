@@ -126,6 +126,61 @@ class NotificationParserTest {
     }
 
     @Test
+    fun callStyleOngoing_ignoresStaleAnswerAndDeclineExtras() {
+        val ongoing = Fixtures.incomingCallStyle().copy(
+            callType = NotificationParser.CALL_TYPE_ONGOING,
+            callCanDecline = true,
+            callCanAnswer = true,
+            callCanHangUp = true,
+            text = "Ongoing video call",
+            chronometerBase = 8_000,
+        )
+        val item = show(ongoing)
+        assertEquals(CallState.ONGOING, (item.live as LiveContent.Call).state)
+        assertEquals(listOf(ActionRole.HANG_UP), item.actions.map { it.role })
+        assertEquals(ActionRole.HANG_UP_INDEX, item.actions.single().index)
+    }
+
+    @Test
+    fun callStyleIncoming_ignoresStaleHangUpExtra() {
+        val incoming = Fixtures.incomingCallStyle().copy(callCanHangUp = true)
+        val item = show(incoming)
+        assertEquals(listOf(ActionRole.DECLINE, ActionRole.ANSWER), item.actions.map { it.role })
+    }
+
+    @Test
+    fun callStyleOngoing_withoutHangUpExtra_fallsBackToHangUpAction() {
+        val ongoing = Fixtures.incomingCallStyle().copy(
+            callType = NotificationParser.CALL_TYPE_ONGOING,
+            callCanDecline = true,
+            callCanAnswer = true,
+            callCanHangUp = false,
+            actions = listOf(
+                dev.indla.island.model.RawAction(0, "Decline"),
+                dev.indla.island.model.RawAction(1, "Answer"),
+                dev.indla.island.model.RawAction(2, "Hang up"),
+            ),
+        )
+        val item = show(ongoing)
+        assertEquals(listOf(ActionRole.HANG_UP), item.actions.map { it.role })
+        assertEquals(2, item.actions.single().index)
+    }
+
+    @Test
+    fun legacyOngoingCall_filtersOutAnswerAndDeclineWhenHangUpPresent() {
+        val ongoing = Fixtures.phoneCall().copy(
+            actions = listOf(
+                dev.indla.island.model.RawAction(0, "Decline"),
+                dev.indla.island.model.RawAction(1, "Answer"),
+                dev.indla.island.model.RawAction(2, "Hang up"),
+            ),
+        )
+        val item = show(ongoing)
+        assertEquals(CallState.ONGOING, (item.live as LiveContent.Call).state)
+        assertEquals(listOf(ActionRole.HANG_UP), item.actions.map { it.role })
+    }
+
+    @Test
     fun deliveriesRidesAndDownloads_areProgress() {
         val food = show(Fixtures.foodDeliveryProgress())
         assertEquals(ItemKind.PROGRESS, food.kind)

@@ -42,7 +42,15 @@ class IslandNotificationListener : NotificationListenerService() {
         val existing = runCatching { activeNotifications.orEmpty() }.getOrDefault(emptyArray())
         existing.forEach(performer::remember)
         reader.post {
-            val raws = existing.mapNotNull { runCatching { extractor.extract(it, ranking, groupHasChildren = false) }.getOrNull() }
+            val childGroups = existing
+                .filter { it.isGroup && it.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY == 0 }
+                .mapNotNullTo(HashSet()) { it.groupKey }
+            val raws = existing.mapNotNull { sbn ->
+                val hasChildren = sbn.isGroup &&
+                    sbn.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY != 0 &&
+                    sbn.groupKey in childGroups
+                runCatching { extractor.extract(sbn, ranking, groupHasChildren = hasChildren) }.getOrNull()
+            }
             main.post { engine.onSnapshot(raws) }
         }
         engine.setListenerConnected(true)
@@ -50,6 +58,9 @@ class IslandNotificationListener : NotificationListenerService() {
     }
 
     override fun onDestroy() {
+        engine.setListenerConnected(false)
+        performer.detach()
+        media.stop()
         readerThread.quitSafely()
         super.onDestroy()
     }

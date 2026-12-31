@@ -1,6 +1,7 @@
 package dev.indla.island.service.listener
 
 import android.app.Notification
+import android.app.PendingIntent
 import android.content.Context
 import android.content.res.Resources
 import android.graphics.Bitmap
@@ -36,8 +37,6 @@ class NotificationExtractor @Inject constructor(
     private val customViews: CustomViewReader,
     private val contacts: ContactPhotos,
 ) {
-    private val ranking = Ranking()
-
     fun extract(sbn: StatusBarNotification, rankingMap: RankingMap?, groupHasChildren: Boolean): RawNotification {
         val n = sbn.notification
         val extras = n.extras
@@ -57,8 +56,10 @@ class NotificationExtractor @Inject constructor(
         // Tracking drawn only as a custom view (delivery and ride apps): read its text and bar.
         val content = if (ongoing && title == null && text == null && metric == null && custom == null) customViews.content(n) else null
         val customMax = content?.max?.takeIf { progressMax <= 0 }
+        val template = extras.getString(Notification.EXTRA_TEMPLATE)
         val callPerson = callPerson(extras)
         val caller = callPerson?.name?.toString() ?: title
+        val isCall = n.category == Notification.CATEGORY_CALL || template?.endsWith("CallStyle") == true
 
         return RawNotification(
             key = sbn.key,
@@ -72,7 +73,7 @@ class NotificationExtractor @Inject constructor(
             ongoing = ongoing,
             category = n.category,
             channelId = n.channelId,
-            title = title ?: metric?.label ?: custom?.label ?: content?.texts?.getOrNull(0),
+            title = title ?: (if (isCall) callPerson?.name?.toString() else null) ?: metric?.label ?: custom?.label ?: content?.texts?.getOrNull(0),
             text = text ?: criticalText ?: custom?.shownTime ?: content?.texts?.getOrNull(1),
             bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
                 ?: content?.texts?.drop(2)?.joinToString(" · ")?.takeIf { it.isNotEmpty() },
@@ -89,7 +90,7 @@ class NotificationExtractor @Inject constructor(
                 )
             },
             ranking = ranking(sbn.key, rankingMap),
-            template = extras.getString(Notification.EXTRA_TEMPLATE),
+            template = template,
             progress = if (customMax != null) content.progress ?: 0 else extras.getInt(Notification.EXTRA_PROGRESS, 0),
             progressMax = customMax ?: progressMax,
             progressIndeterminate = indeterminate,
@@ -98,9 +99,9 @@ class NotificationExtractor @Inject constructor(
             } else {
                 extras.getInt("android.callType", 0)
             },
-            callCanAnswer = extras.containsKey(Notification.EXTRA_ANSWER_INTENT),
-            callCanDecline = extras.containsKey(Notification.EXTRA_DECLINE_INTENT),
-            callCanHangUp = extras.containsKey(Notification.EXTRA_HANG_UP_INTENT),
+            callCanAnswer = pendingIntent(extras, Notification.EXTRA_ANSWER_INTENT) != null,
+            callCanDecline = pendingIntent(extras, Notification.EXTRA_DECLINE_INTENT) != null,
+            callCanHangUp = pendingIntent(extras, Notification.EXTRA_HANG_UP_INTENT) != null,
             chronometerBase = when {
                 showsChronometer -> n.`when`.takeIf { it > 0 }
                 else -> metric?.baseWallMs ?: custom?.baseWallMs
@@ -115,6 +116,13 @@ class NotificationExtractor @Inject constructor(
             appAccentArgb = apps.accent(pkg),
             isSelfTest = pkg == context.packageName && n.channelId == TestNotificationPoster.CHANNEL_ID,
         )
+    }
+
+    private fun pendingIntent(extras: Bundle, key: String): PendingIntent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        runCatching { extras.getParcelable(key, PendingIntent::class.java) }.getOrNull()
+    } else {
+        @Suppress("DEPRECATION")
+        runCatching { extras.getParcelable<PendingIntent>(key) }.getOrNull()
     }
 
     /** CallStyle's caller: name, photo and (sometimes) a tel: URI. */
@@ -178,6 +186,7 @@ class NotificationExtractor @Inject constructor(
     }
 
     private fun ranking(key: String, map: RankingMap?): RawRanking {
+        val ranking = Ranking()
         if (map == null || !map.getRanking(key, ranking)) return RawRanking()
         return RawRanking(
             importance = ranking.importance,
@@ -199,7 +208,13 @@ class NotificationExtractor @Inject constructor(
      */
     private fun store(key: String, drawable: Drawable, versioned: Boolean = false): String? {
         val bitmap = runCatching { drawable.toBitmap() }.getOrNull() ?: return null
-        val scaled = if (bitmap.width > ICON_PX || bitmap.height > ICON_PX) bitmap.scale(ICON_PX, ICON_PX) else bitmap
+        val maxSide = maxOf(bitmap.width, bitmap.height)
+        val scaled = if (maxSide > ICON_PX && bitmap.width > 0 && bitmap.height > 0) {
+            val scale = ICON_PX.toFloat() / maxSide
+            bitmap.scale((bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1))
+        } else {
+            bitmap
+        }
         val stored = scaled.copy(Bitmap.Config.ARGB_8888, false) ?: scaled
         val finalKey = if (versioned) "$key#${fingerprint(stored)}" else key
         icons.put(finalKey, stored)
@@ -208,6 +223,7 @@ class NotificationExtractor @Inject constructor(
 
     /** A cheap content hash: a 16x16 grid of pixels is enough to tell two turn arrows apart. */
     private fun fingerprint(bitmap: Bitmap): Int {
+        if (bitmap.width <= 0 || bitmap.height <= 0) return 0
         var hash = 17
         for (y in 0 until 16) for (x in 0 until 16) {
             hash = hash * 31 + bitmap.getPixel(x * (bitmap.width - 1) / 15, y * (bitmap.height - 1) / 15)

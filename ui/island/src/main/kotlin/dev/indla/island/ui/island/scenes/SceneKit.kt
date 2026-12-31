@@ -72,6 +72,8 @@ internal fun overshoot(x: Float, amount: Float = 0.18f): Float =
  */
 @Composable
 internal fun rememberSceneClock(forMs: Long = FLOW_MS): Long {
+    LocalScenePosition.current?.let { return (it * forMs).toLong() }
+    if (LocalFrozenTime.current != null) return forMs
     var running by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) {
         delay(forMs)

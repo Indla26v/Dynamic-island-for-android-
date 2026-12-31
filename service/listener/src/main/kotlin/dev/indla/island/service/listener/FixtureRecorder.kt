@@ -79,7 +79,8 @@ class FixtureRecorder @Inject constructor() {
     private fun bundleToJson(bundle: Bundle): JSONObject = JSONObject().apply {
         for (key in bundle.keySet()) {
             @Suppress("DEPRECATION")
-            put(key, valueToJson(bundle.get(key)))
+            val value = runCatching { valueToJson(bundle.get(key)) }.getOrDefault("<unreadable>")
+            put(key, value)
         }
     }
 

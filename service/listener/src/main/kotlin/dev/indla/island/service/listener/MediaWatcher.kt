@@ -50,6 +50,9 @@ class MediaWatcher @Inject constructor(
     }
 
     fun start(listener: ComponentName) {
+        runCatching { manager.removeOnActiveSessionsChangedListener(sessionsListener) }
+        controller?.unregisterCallback(callback)
+        controller = null
         component = listener
         runCatching {
             manager.addOnActiveSessionsChangedListener(sessionsListener, listener, handler)
@@ -72,17 +75,22 @@ class MediaWatcher @Inject constructor(
         val c = controller?.takeIf { it.packageName == packageName } ?: return
         val controls = c.transportControls
         when (command) {
-            MediaCommand.PlayPause ->
-                if (c.playbackState?.state == PlaybackState.STATE_PLAYING) controls.pause() else controls.play()
+            MediaCommand.PlayPause -> {
+                val st = c.playbackState?.state
+                if (st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING) controls.pause() else controls.play()
+            }
             MediaCommand.Next -> controls.skipToNext()
             MediaCommand.Previous -> controls.skipToPrevious()
             is MediaCommand.SeekTo -> controls.seekTo(command.positionMs)
         }
     }
 
-    /** Prefer the session that is playing; otherwise the most recent one. */
+    /** Prefer the session that is playing or buffering; otherwise the most recent one. */
     private fun choose(sessions: List<MediaController>) {
-        val pick = sessions.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING } ?: sessions.firstOrNull()
+        val pick = sessions.firstOrNull {
+            val st = it.playbackState?.state
+            st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING
+        } ?: sessions.firstOrNull()
         if (pick?.sessionToken != controller?.sessionToken) {
             controller?.unregisterCallback(callback)
             controller = pick
@@ -138,8 +146,14 @@ class MediaWatcher @Inject constructor(
             ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
             ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
             ?: return null
-        val size = ART_PX.coerceAtMost(maxOf(bitmap.width, bitmap.height))
-        icons.put(key, if (bitmap.width > size || bitmap.height > size) bitmap.scale(size, size) else bitmap)
+        val maxSide = maxOf(bitmap.width, bitmap.height)
+        val scaled = if (maxSide > ART_PX && bitmap.width > 0 && bitmap.height > 0) {
+            val scale = ART_PX.toFloat() / maxSide
+            bitmap.scale((bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1))
+        } else {
+            bitmap
+        }
+        icons.put(key, scaled)
         return key
     }
 

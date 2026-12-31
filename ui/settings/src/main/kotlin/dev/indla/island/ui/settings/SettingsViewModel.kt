@@ -65,6 +65,7 @@ class SettingsViewModel @Inject constructor(
     val apps: StateFlow<List<AppEntry>?> = _apps.asStateFlow()
 
     private var testRound = 0
+    private var modesJob: kotlinx.coroutines.Job? = null
 
     init {
         viewModelScope.launch { _apps.value = installedApps.load() }
@@ -97,7 +98,8 @@ class SettingsViewModel @Inject constructor(
 
     /** Every mode glance in turn, as the phone would raise them. */
     fun tryModes() {
-        appScope.launch(Dispatchers.Main) {
+        modesJob?.cancel()
+        modesJob = appScope.launch(Dispatchers.Main) {
             listOf(
                 LiveContent.System(SystemEvent.CHARGING, 62, "62%"),
                 LiveContent.System(SystemEvent.UNPLUGGED, 64, "64%"),
@@ -122,7 +124,7 @@ class SettingsViewModel @Inject constructor(
                 LiveContent.System(SystemEvent.BEDTIME_ON, null, "Until 7:00 AM"),
                 LiveContent.System(SystemEvent.DATA_ON, null, "On"),
                 LiveContent.System(SystemEvent.AUTH_FAILED, 0, "Fingerprint not recognised"),
-                LiveContent.System(SystemEvent.UNLOCKED, 0, "Fingerprint"),
+                LiveContent.System(SystemEvent.UNLOCKED, null, "Welcome back"),
                 // The demo torch was never lit, so it says off itself.
                 LiveContent.System(SystemEvent.FLASHLIGHT_OFF, null, "Off"),
             ).forEach {
@@ -178,7 +180,7 @@ class SettingsViewModel @Inject constructor(
     fun previewSize(scale: Float?) = engine.previewSize(scale)
 
     fun nudge(dxDp: Float, dyDp: Float) = updateAppearance {
-        it.copy(offsetXDp = it.offsetXDp + dxDp, offsetYDp = (it.offsetYDp + dyDp).coerceIn(-40f, 160f))
+        it.copy(offsetXDp = (it.offsetXDp + dxDp).coerceIn(-300f, 300f), offsetYDp = (it.offsetYDp + dyDp).coerceIn(-40f, 160f))
     }
 
     fun resetPosition() = updateAppearance { it.copy(offsetXDp = 0f, offsetYDp = 0f) }
